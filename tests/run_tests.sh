@@ -101,15 +101,16 @@ echo "  sha256(v2)==sha256(v3)=$SHA2 PASS"
 
 echo "[9/13] Zero-Rust Package Manager (pkg init/add/build/run/lockfile tamper/remove)"
 PKG_BIN="$WORK/judecca-v3"
-mkdir -p "$WORK/pkg_test"
-(cd "$WORK/pkg_test" && "$PKG_BIN" pkg init mymath >/dev/null)
+mkdir -p "$WORK/pkg_test/mymath" "$WORK/pkg_test/myapp"
+(cd "$WORK/pkg_test/mymath" && "$PKG_BIN" pkg init mymath >/dev/null)
+rm "$WORK/pkg_test/mymath/src/main.jds"
 cat > "$WORK/pkg_test/mymath/src/lib.jds" << 'JDS'
 word u8;
 fn triple(x: word) -> word {
     return x * 3;
 }
 JDS
-(cd "$WORK/pkg_test" && "$PKG_BIN" pkg init myapp >/dev/null)
+(cd "$WORK/pkg_test/myapp" && "$PKG_BIN" pkg init myapp >/dev/null)
 (cd "$WORK/pkg_test/myapp" && "$PKG_BIN" pkg add mymath ../mymath >/dev/null)
 cat > "$WORK/pkg_test/myapp/src/main.jds" << 'JDS'
 word u8;
@@ -124,7 +125,8 @@ RC_PKG=$?
 set -e
 test "$RC_PKG" -eq 42
 (cd "$WORK/pkg_test/myapp" && "$PKG_BIN" pkg list | grep -q "mymath")
-sed -i 's/digest = "[^"]*"/digest = "deadbeefcafebabe"/' "$WORK/pkg_test/myapp/judecca.lock"
+sed -i 's/^mymath = "[^"]*"/mymath = "deadbeefcafebabe"/' "$WORK/pkg_test/myapp/judecca.lock"
+grep -q '^mymath = "deadbeefcafebabe"$' "$WORK/pkg_test/myapp/judecca.lock"
 if (cd "$WORK/pkg_test/myapp" && "$PKG_BIN" pkg install >/dev/null 2>&1); then
   echo "FAIL: tampered lockfile should have been rejected" >&2; exit 1
 fi
@@ -192,18 +194,19 @@ file "$WORK/t42_arm64_macos" | grep -q "Mach-O 64-bit arm64"
 echo "  aarch64-linux ELF64 & aarch64-macos Mach-O PASS"
 
 echo "[13/13] Zero-Rust Package Registry Server & Client (pkg serve/publish/search/add)"
-mkdir -p "$WORK/reg_srv" "$WORK/reg_pub" "$WORK/reg_app"
+mkdir -p "$WORK/reg_srv" "$WORK/reg_pub/regmath" "$WORK/reg_app/regapp"
 "$PKG_BIN" pkg serve --bind 127.0.0.1:19457 --dir "$WORK/reg_srv" --token testtok >/dev/null 2>&1 &
 REG_PID=$!
 sleep 0.25
-(cd "$WORK/reg_pub" && "$PKG_BIN" pkg init regmath >/dev/null)
+(cd "$WORK/reg_pub/regmath" && "$PKG_BIN" pkg init regmath >/dev/null)
+rm "$WORK/reg_pub/regmath/src/main.jds"
 cat > "$WORK/reg_pub/regmath/src/lib.jds" << 'JDS'
 word u8;
 fn triple(x: word) -> word { return x * 3; }
 JDS
 (cd "$WORK/reg_pub/regmath" && "$PKG_BIN" pkg publish --registry http://127.0.0.1:19457 --token testtok >/dev/null)
 "$PKG_BIN" pkg search math --registry http://127.0.0.1:19457 | grep -q "regmath"
-(cd "$WORK/reg_app" && "$PKG_BIN" pkg init regapp >/dev/null)
+(cd "$WORK/reg_app/regapp" && "$PKG_BIN" pkg init regapp >/dev/null)
 (cd "$WORK/reg_app/regapp" && JUDECCA_REGISTRY=http://127.0.0.1:19457 "$PKG_BIN" pkg add regmath >/dev/null)
 cat > "$WORK/reg_app/regapp/src/main.jds" << 'JDS'
 word u8;

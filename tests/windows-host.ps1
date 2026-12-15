@@ -23,6 +23,27 @@ try {
     Invoke-Checked $compilerExe @('--version')
     Invoke-Checked $compilerExe @('--help')
     Invoke-Checked node @("$root/tests/lsp_protocol.cjs", $compilerExe, 'lsp')
+    Write-Source 'thread.jds' @'
+word u64;
+fn worker(handle: word) -> word {
+    atomic_add(handle, 42);
+    return 0;
+}
+fn main() -> word {
+    let handle: word = atomic_new(0);
+    let thread: word = thread_spawn(worker, handle);
+    thread_join(thread);
+    return atomic_load(handle);
+}
+'@
+    $savedRuntime = $env:JUDECCA_STDLIB_RT_C
+    try {
+        $env:JUDECCA_STDLIB_RT_C = Join-Path $root 'runtime/fir_stdlib_rt.c'
+        Invoke-Checked $compilerExe @('build', 'thread.jds', '--with-stdlib', '-o', 'thread.exe')
+        Invoke-Checked './thread.exe' @() 42
+    } finally {
+        $env:JUDECCA_STDLIB_RT_C = $savedRuntime
+    }
     Invoke-Checked $compilerExe @('pkg', 'init', 'hello')
     Invoke-Checked $compilerExe @('pkg', 'init', 'localmath')
     Invoke-Checked $compilerExe @('pkg', 'init', 'gitmath')
@@ -49,8 +70,15 @@ try {
         Invoke-Checked './hello.exe' @() 42
         Invoke-Checked $compilerExe @('pkg', 'run') 42
         [IO.File]::AppendAllText((Join-Path $work 'localmath/src/main.jds'), "`n// changed`n")
-        $diagnostic = & $compilerExe pkg install 2>&1
-        if ($LASTEXITCODE -eq 0 -or ($diagnostic -join "`n") -notmatch 'lockfile digest mismatch') {
+        $savedPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $diagnostic = & $compilerExe pkg install 2>&1
+            $installStatus = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $savedPreference
+        }
+        if ($installStatus -eq 0 -or ($diagnostic -join "`n") -notmatch 'lockfile digest mismatch') {
             throw "Expected lockfile integrity error, received $diagnostic"
         }
     } finally {

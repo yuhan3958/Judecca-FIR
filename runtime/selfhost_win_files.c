@@ -74,6 +74,18 @@ static int win_unlink(const char *path) {
     return rc;
 }
 
+static void win_remove_tree_leaf(const char *path) {
+    wchar_t *wide = win_file_path(path);
+    if (!wide) return;
+    DWORD attrs = GetFileAttributesW(wide);
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) &&
+        !(attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        SetFileAttributesW(wide, attrs & ~FILE_ATTRIBUTE_READONLY);
+    }
+    free(wide);
+    win_unlink(path);
+}
+
 static char *win_getcwd(char *out, size_t cap) {
     wchar_t *wide = _wgetcwd(NULL, 0);
     if (!wide) return NULL;

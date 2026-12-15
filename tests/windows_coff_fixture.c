@@ -43,7 +43,8 @@ static int fixture(const char *path, const uint8_t *code, size_t code_size,
             name += (unsigned)strlen(names + name) + 1;
             coff_write(rela, 8, 5 + i * 5);
             coff_write(rela + 8, 8, ((uint64_t)(3 + i) << 32) | 4);
-            coff_write(rela + 16, 8, UINT64_MAX - 3);
+            /* The first call skips the helper's initial int3 byte. */
+            coff_write(rela + 16, 8, i == 0 ? UINT64_MAX - 2 : UINT64_MAX - 3);
         }
     }
     size_t length;
@@ -67,8 +68,8 @@ int main(int argc, char **argv) {
     /* sub rsp,40; call helper; call native_increment; add rsp,40; ret */
     const uint8_t entry[] = {0x48, 0x83, 0xec, 40, 0xe8, 0, 0, 0, 0, 0xe8,
                              0, 0, 0, 0, 0x48, 0x83, 0xc4, 40, 0xc3};
-    /* mov ecx,41; ret */
-    const uint8_t helper[] = {0xb9, 41, 0, 0, 0, 0xc3};
+    /* int3; mov ecx,41; ret */
+    const uint8_t helper[] = {0xcc, 0xb9, 41, 0, 0, 0, 0xc3};
     const char entry_names[] = "\0judecca_entry\0judecca_helper\0native_increment";
     const char helper_names[] = "\0judecca_helper";
     return fixture(argv[1], entry, sizeof(entry), entry_names, sizeof(entry_names), 2) ||

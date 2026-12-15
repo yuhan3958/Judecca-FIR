@@ -80,7 +80,11 @@ static void cli_rm_rf(const char *path) {
         }
         rmdir(path);
     } else {
+#ifdef _WIN32
+        win_remove_tree_leaf(path);
+#else
         unlink(path);
+#endif
     }
 }
 
