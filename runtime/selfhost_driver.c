@@ -11,6 +11,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,7 +20,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#else
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 #include <unistd.h>
 
 /* =========================================================================
@@ -149,12 +155,18 @@ static uint64_t ctx_alloc_bytes(NativeMemoryContext *ctx, const uint8_t *init, s
     return ((uint64_t)gen << 32) | (uint64_t)(uint32_t)idx;
 }
 
-uint64_t judecca_native_last_error(NativeMemoryContext *ctx) {
+#ifdef _WIN32
+#define JUDECCA_NATIVE_ABI __attribute__((sysv_abi))
+#else
+#define JUDECCA_NATIVE_ABI
+#endif
+
+JUDECCA_NATIVE_ABI uint64_t judecca_native_last_error(NativeMemoryContext *ctx) {
     if (!ctx) return ERR_HANDLE_BOUNDS;
     return ctx->last_error;
 }
 
-uint64_t judecca_native_output(NativeMemoryContext *ctx, uint64_t value) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_output(NativeMemoryContext *ctx, uint64_t value) {
     if (!ctx) return UINT64_MAX;
     if (ctx->output_len >= MAX_OUTPUT) {
         ctx->last_error = ERR_RESOURCE;
@@ -178,7 +190,7 @@ uint64_t judecca_native_output(NativeMemoryContext *ctx, uint64_t value) {
     return 0;
 }
 
-uint64_t judecca_native_bytes_new(NativeMemoryContext *ctx, uint64_t length) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_bytes_new(NativeMemoryContext *ctx, uint64_t length) {
     if (!ctx) return UINT64_MAX;
     if (length > MAX_LOGICAL_HEAP) {
         ctx->last_error = ERR_RESOURCE;
@@ -187,14 +199,14 @@ uint64_t judecca_native_bytes_new(NativeMemoryContext *ctx, uint64_t length) {
     return ctx_alloc_bytes(ctx, NULL, (size_t)length);
 }
 
-uint64_t judecca_native_bytes_len(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_bytes_len(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
     return (uint64_t)s->len;
 }
 
-uint64_t judecca_native_bytes_len_u16(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_bytes_len_u16(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -205,7 +217,7 @@ uint64_t judecca_native_bytes_len_u16(NativeMemoryContext *ctx, uint64_t h) {
     return (uint64_t)s->len;
 }
 
-uint64_t judecca_native_bytes_get(NativeMemoryContext *ctx, uint64_t h, uint64_t index) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_bytes_get(NativeMemoryContext *ctx, uint64_t h, uint64_t index) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -216,7 +228,7 @@ uint64_t judecca_native_bytes_get(NativeMemoryContext *ctx, uint64_t h, uint64_t
     return (uint64_t)s->data[index];
 }
 
-uint64_t judecca_native_bytes_set(NativeMemoryContext *ctx, uint64_t h, uint64_t index, uint64_t value) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_bytes_set(NativeMemoryContext *ctx, uint64_t h, uint64_t index, uint64_t value) {
     if (!ctx) return UINT64_MAX;
     if (value > 255ULL) {
         ctx->last_error = ERR_HANDLE_BOUNDS;
@@ -232,7 +244,7 @@ uint64_t judecca_native_bytes_set(NativeMemoryContext *ctx, uint64_t h, uint64_t
     return 0;
 }
 
-uint64_t judecca_native_bytes_free(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_bytes_free(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -245,19 +257,19 @@ uint64_t judecca_native_bytes_free(NativeMemoryContext *ctx, uint64_t h) {
     return 0;
 }
 
-uint64_t judecca_native_array_new(NativeMemoryContext *ctx, uint64_t length) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_new(NativeMemoryContext *ctx, uint64_t length) {
     return judecca_native_bytes_new(ctx, length);
 }
-uint64_t judecca_native_array_len(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_len(NativeMemoryContext *ctx, uint64_t h) {
     return judecca_native_bytes_len(ctx, h);
 }
-uint64_t judecca_native_array_get(NativeMemoryContext *ctx, uint64_t h, uint64_t index) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_get(NativeMemoryContext *ctx, uint64_t h, uint64_t index) {
     return judecca_native_bytes_get(ctx, h, index);
 }
-uint64_t judecca_native_array_set(NativeMemoryContext *ctx, uint64_t h, uint64_t index, uint64_t value) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_set(NativeMemoryContext *ctx, uint64_t h, uint64_t index, uint64_t value) {
     return judecca_native_bytes_set(ctx, h, index, value);
 }
-uint64_t judecca_native_array_free(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_free(NativeMemoryContext *ctx, uint64_t h) {
     return judecca_native_bytes_free(ctx, h);
 }
 
@@ -316,23 +328,23 @@ static uint64_t typed_arr_set(NativeMemoryContext *ctx, uint64_t h, uint64_t ind
     return 0;
 }
 
-uint64_t judecca_native_array_u16_new(NativeMemoryContext *ctx, uint64_t n) { return typed_arr_new(ctx, n, 2); }
-uint64_t judecca_native_array_u16_len(NativeMemoryContext *ctx, uint64_t h) { return typed_arr_len(ctx, h, 2); }
-uint64_t judecca_native_array_u16_get(NativeMemoryContext *ctx, uint64_t h, uint64_t i) { return typed_arr_get(ctx, h, i, 2); }
-uint64_t judecca_native_array_u16_set(NativeMemoryContext *ctx, uint64_t h, uint64_t i, uint64_t v) { return typed_arr_set(ctx, h, i, v, 2, 0xFFFFULL); }
-uint64_t judecca_native_array_u16_free(NativeMemoryContext *ctx, uint64_t h) { return judecca_native_bytes_free(ctx, h); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u16_new(NativeMemoryContext *ctx, uint64_t n) { return typed_arr_new(ctx, n, 2); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u16_len(NativeMemoryContext *ctx, uint64_t h) { return typed_arr_len(ctx, h, 2); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u16_get(NativeMemoryContext *ctx, uint64_t h, uint64_t i) { return typed_arr_get(ctx, h, i, 2); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u16_set(NativeMemoryContext *ctx, uint64_t h, uint64_t i, uint64_t v) { return typed_arr_set(ctx, h, i, v, 2, 0xFFFFULL); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u16_free(NativeMemoryContext *ctx, uint64_t h) { return judecca_native_bytes_free(ctx, h); }
 
-uint64_t judecca_native_array_u32_new(NativeMemoryContext *ctx, uint64_t n) { return typed_arr_new(ctx, n, 4); }
-uint64_t judecca_native_array_u32_len(NativeMemoryContext *ctx, uint64_t h) { return typed_arr_len(ctx, h, 4); }
-uint64_t judecca_native_array_u32_get(NativeMemoryContext *ctx, uint64_t h, uint64_t i) { return typed_arr_get(ctx, h, i, 4); }
-uint64_t judecca_native_array_u32_set(NativeMemoryContext *ctx, uint64_t h, uint64_t i, uint64_t v) { return typed_arr_set(ctx, h, i, v, 4, 0xFFFFFFFFULL); }
-uint64_t judecca_native_array_u32_free(NativeMemoryContext *ctx, uint64_t h) { return judecca_native_bytes_free(ctx, h); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u32_new(NativeMemoryContext *ctx, uint64_t n) { return typed_arr_new(ctx, n, 4); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u32_len(NativeMemoryContext *ctx, uint64_t h) { return typed_arr_len(ctx, h, 4); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u32_get(NativeMemoryContext *ctx, uint64_t h, uint64_t i) { return typed_arr_get(ctx, h, i, 4); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u32_set(NativeMemoryContext *ctx, uint64_t h, uint64_t i, uint64_t v) { return typed_arr_set(ctx, h, i, v, 4, 0xFFFFFFFFULL); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u32_free(NativeMemoryContext *ctx, uint64_t h) { return judecca_native_bytes_free(ctx, h); }
 
-uint64_t judecca_native_array_u64_new(NativeMemoryContext *ctx, uint64_t n) { return typed_arr_new(ctx, n, 8); }
-uint64_t judecca_native_array_u64_len(NativeMemoryContext *ctx, uint64_t h) { return typed_arr_len(ctx, h, 8); }
-uint64_t judecca_native_array_u64_get(NativeMemoryContext *ctx, uint64_t h, uint64_t i) { return typed_arr_get(ctx, h, i, 8); }
-uint64_t judecca_native_array_u64_set(NativeMemoryContext *ctx, uint64_t h, uint64_t i, uint64_t v) { return typed_arr_set(ctx, h, i, v, 8, UINT64_MAX); }
-uint64_t judecca_native_array_u64_free(NativeMemoryContext *ctx, uint64_t h) { return judecca_native_bytes_free(ctx, h); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u64_new(NativeMemoryContext *ctx, uint64_t n) { return typed_arr_new(ctx, n, 8); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u64_len(NativeMemoryContext *ctx, uint64_t h) { return typed_arr_len(ctx, h, 8); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u64_get(NativeMemoryContext *ctx, uint64_t h, uint64_t i) { return typed_arr_get(ctx, h, i, 8); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u64_set(NativeMemoryContext *ctx, uint64_t h, uint64_t i, uint64_t v) { return typed_arr_set(ctx, h, i, v, 8, UINT64_MAX); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_array_u64_free(NativeMemoryContext *ctx, uint64_t h) { return judecca_native_bytes_free(ctx, h); }
 
 static uint64_t fixed_to_bytes(NativeMemoryContext *ctx, uint64_t value, size_t width, uint64_t max_val) {
     if (!ctx) return UINT64_MAX;
@@ -362,12 +374,12 @@ static uint64_t fixed_from_bytes(NativeMemoryContext *ctx, uint64_t h, size_t wi
     return v;
 }
 
-uint64_t judecca_native_u16_to_bytes(NativeMemoryContext *ctx, uint64_t v) { return fixed_to_bytes(ctx, v, 2, 0xFFFFULL); }
-uint64_t judecca_native_u32_to_bytes(NativeMemoryContext *ctx, uint64_t v) { return fixed_to_bytes(ctx, v, 4, 0xFFFFFFFFULL); }
-uint64_t judecca_native_u64_to_bytes(NativeMemoryContext *ctx, uint64_t v) { return fixed_to_bytes(ctx, v, 8, UINT64_MAX); }
-uint64_t judecca_native_u16_from_bytes(NativeMemoryContext *ctx, uint64_t h) { return fixed_from_bytes(ctx, h, 2); }
-uint64_t judecca_native_u32_from_bytes(NativeMemoryContext *ctx, uint64_t h) { return fixed_from_bytes(ctx, h, 4); }
-uint64_t judecca_native_u64_from_bytes(NativeMemoryContext *ctx, uint64_t h) { return fixed_from_bytes(ctx, h, 8); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_u16_to_bytes(NativeMemoryContext *ctx, uint64_t v) { return fixed_to_bytes(ctx, v, 2, 0xFFFFULL); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_u32_to_bytes(NativeMemoryContext *ctx, uint64_t v) { return fixed_to_bytes(ctx, v, 4, 0xFFFFFFFFULL); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_u64_to_bytes(NativeMemoryContext *ctx, uint64_t v) { return fixed_to_bytes(ctx, v, 8, UINT64_MAX); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_u16_from_bytes(NativeMemoryContext *ctx, uint64_t h) { return fixed_from_bytes(ctx, h, 2); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_u32_from_bytes(NativeMemoryContext *ctx, uint64_t h) { return fixed_from_bytes(ctx, h, 4); }
+JUDECCA_NATIVE_ABI uint64_t judecca_native_u64_from_bytes(NativeMemoryContext *ctx, uint64_t h) { return fixed_from_bytes(ctx, h, 8); }
 
 static int utf8_validate_and_count(const uint8_t *data, size_t len, size_t *out_scalars) {
     size_t i = 0;
@@ -407,14 +419,14 @@ static int utf8_validate_and_count(const uint8_t *data, size_t len, size_t *out_
     return 1;
 }
 
-uint64_t judecca_native_utf8_valid(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_utf8_valid(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
     return utf8_validate_and_count(s->data, s->len, NULL) ? 1ULL : 0ULL;
 }
 
-uint64_t judecca_native_utf8_from_bytes(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_utf8_from_bytes(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -434,7 +446,7 @@ uint64_t judecca_native_utf8_from_bytes(NativeMemoryContext *ctx, uint64_t h) {
     return out_h;
 }
 
-uint64_t judecca_native_utf8_len(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_utf8_len(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -450,7 +462,7 @@ uint64_t judecca_native_utf8_len(NativeMemoryContext *ctx, uint64_t h) {
     return (uint64_t)scalars;
 }
 
-uint64_t judecca_native_utf8_byte_len(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_utf8_byte_len(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -461,7 +473,7 @@ uint64_t judecca_native_utf8_byte_len(NativeMemoryContext *ctx, uint64_t h) {
     return (uint64_t)s->len;
 }
 
-uint64_t judecca_native_utf8_to_bytes(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_utf8_to_bytes(NativeMemoryContext *ctx, uint64_t h) {
     if (!ctx) return UINT64_MAX;
     MemSlot *s = ctx_resolve(ctx, h);
     if (!s) return UINT64_MAX;
@@ -477,7 +489,7 @@ uint64_t judecca_native_utf8_to_bytes(NativeMemoryContext *ctx, uint64_t h) {
     return out_h;
 }
 
-uint64_t judecca_native_utf8_free(NativeMemoryContext *ctx, uint64_t h) {
+JUDECCA_NATIVE_ABI uint64_t judecca_native_utf8_free(NativeMemoryContext *ctx, uint64_t h) {
     return judecca_native_bytes_free(ctx, h);
 }
 
@@ -504,6 +516,26 @@ typedef struct {
     uint64_t rdx;
 } JudeccaRet;
 
+#ifdef _WIN32
+extern void selfhost_win_call(JudeccaRet *result, void *fn, NativeMemoryContext *ctx,
+                              const uint64_t args[4]);
+
+static JudeccaRet call_judecca_4(void *fn, NativeMemoryContext *ctx, uint64_t arg0,
+                                 uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+    JudeccaRet ret;
+    uint64_t args[] = {arg0, arg1, arg2, arg3};
+    selfhost_win_call(&ret, fn, ctx, args);
+    return ret;
+}
+
+static JudeccaRet call_judecca_1(void *fn, NativeMemoryContext *ctx, uint64_t arg0) {
+    return call_judecca_4(fn, ctx, arg0, 0, 0, 0);
+}
+
+static JudeccaRet call_judecca_2(void *fn, NativeMemoryContext *ctx, uint64_t arg0, uint64_t arg1) {
+    return call_judecca_4(fn, ctx, arg0, arg1, 0, 0);
+}
+#else
 static JudeccaRet call_judecca_1(void *fn, NativeMemoryContext *ctx, uint64_t arg0) {
     JudeccaRet ret;
     __asm__ volatile(
@@ -558,6 +590,7 @@ static JudeccaRet call_judecca_4(
     ret.rdx = rdx_io;
     return ret;
 }
+#endif
 
 static int compile_source_bytes(
     void *fn,
@@ -605,6 +638,16 @@ typedef struct {
     size_t len;
     size_t cap;
 } StrBuf;
+
+#ifdef _WIN32
+#include "selfhost_win_process.c"
+#include "selfhost_win_files.c"
+#define HOST_EXE_SUFFIX ".exe"
+#define HOST_TEMP_ROOT() win_temp_root()
+#else
+#define HOST_EXE_SUFFIX ""
+#define HOST_TEMP_ROOT() "/tmp"
+#endif
 
 static void sb_init(StrBuf *sb) {
     sb->data = NULL;
@@ -668,6 +711,26 @@ static int write_entire_file(const char *path, const uint8_t *buf, size_t len) {
     }
     if (fclose(f) != 0) return -1;
     return 0;
+}
+
+#ifdef _WIN32
+#include "selfhost_coff.c"
+#endif
+
+static int write_selfhost_object(const char *path, const uint8_t *buf, size_t len) {
+#ifdef _WIN32
+    size_t coff_len;
+    uint8_t *coff = selfhost_elf_to_coff(buf, len, &coff_len);
+    if (!coff) {
+        fprintf(stderr, "failed to produce AMD64 COFF object for %s\n", path);
+        return -1;
+    }
+    int rc = write_entire_file(path, coff, coff_len);
+    free(coff);
+    return rc;
+#else
+    return write_entire_file(path, buf, len);
+#endif
 }
 
 static uint8_t *call_selfc_bytes(void *fn, NativeMemoryContext *ctx, const uint8_t *in_buf, size_t in_len, size_t *out_len) {
@@ -851,6 +914,37 @@ static void assemble_unit_source(
 }
 
 static int run_process(char *const argv[]) {
+#ifdef _WIN32
+    const char *tool = NULL;
+    if (strcmp(argv[0], "cc") == 0) {
+        tool = getenv("JUDECCA_CC");
+        if (!tool || !*tool) tool = "gcc";
+    } else if (strcmp(argv[0], "ld") == 0) {
+        tool = getenv("JUDECCA_LD");
+        if (!tool || !*tool) tool = "ld";
+    }
+    char **child_argv = NULL;
+    if (tool) {
+        size_t count = 0;
+        while (argv[count]) ++count;
+        child_argv = malloc((count + 1) * sizeof(*child_argv));
+        if (!child_argv) return -1;
+        memcpy(child_argv, argv, (count + 1) * sizeof(*child_argv));
+        child_argv[0] = (char *)tool;
+    }
+    DWORD code;
+    int status = win_process_wait(NULL, child_argv ? child_argv : argv, &code);
+    free(child_argv);
+    if (status != 0) {
+        fprintf(stderr, "command %s failed to start or wait (Windows error %lu)\n",
+                argv[0], (unsigned long)GetLastError());
+        return -1;
+    }
+    if (code != 0) {
+        fprintf(stderr, "command %s failed (exit code %lu)\n", argv[0], (unsigned long)code);
+        return -1;
+    }
+#else
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
@@ -870,7 +964,72 @@ static int run_process(char *const argv[]) {
         fprintf(stderr, "command %s failed (status=%d)\n", argv[0], status);
         return -1;
     }
+#endif
     return 0;
+}
+
+static int link_selfhost_units(const char *out, char **units, size_t count) {
+#ifdef _WIN32
+    char path[4608], response_arg[4610];
+    int length = snprintf(path, sizeof(path), "%s.rsp", out);
+    if (length < 0 || (size_t)length >= sizeof(path)) return -1;
+    FILE *response = fopen(path, "wb");
+    if (!response) return -1;
+    for (size_t i = 0; i < count; ++i) {
+        fputc('"', response);
+        for (const char *p = units[i]; *p; ++p) fputc(*p == '\\' ? '/' : *p, response);
+        fputs("\"\n", response);
+    }
+    int failed = ferror(response);
+    if (fclose(response) != 0) failed = 1;
+    snprintf(response_arg, sizeof(response_arg), "@%s", path);
+    char *argv[] = {"ld", "-r", "--no-insert-timestamp", "-o", (char *)out, response_arg, NULL};
+    int rc = failed ? -1 : run_process(argv);
+    unlink(path);
+    return rc;
+#else
+    char **argv = calloc(count + 5, sizeof(*argv));
+    if (!argv) return -1;
+    argv[0] = "ld";
+    argv[1] = "-r";
+    argv[2] = "-o";
+    argv[3] = (char *)out;
+    memcpy(argv + 4, units, count * sizeof(*units));
+    int rc = run_process(argv);
+    free(argv);
+    return rc;
+#endif
+}
+
+static int link_selfhost_exe(const char *driver, const char *core, const char *extensions,
+                             const char *out) {
+    char *argv[16];
+    size_t n = 0;
+    argv[n++] = "cc";
+#ifdef _WIN32
+    argv[n++] = "-Wl,--no-insert-timestamp";
+    argv[n++] = "-static";
+    argv[n++] = "-municode";
+    const char *abi = getenv("JUDECCA_WIN_ABI_OBJ");
+    if (!abi || !*abi) {
+        fprintf(stderr, "set JUDECCA_WIN_ABI_OBJ to the assembled host ABI bridge\n");
+        return -1;
+    }
+#else
+    argv[n++] = "-Wl,--build-id=none";
+#endif
+    argv[n++] = "-o";
+    argv[n++] = (char *)out;
+    argv[n++] = (char *)driver;
+    argv[n++] = (char *)core;
+    if (extensions) argv[n++] = (char *)extensions;
+#ifdef _WIN32
+    argv[n++] = (char *)abi;
+    argv[n++] = "-lws2_32";
+    argv[n++] = "-lbcrypt";
+#endif
+    argv[n] = NULL;
+    return run_process(argv);
 }
 
 static void ensure_dir(const char *path) {
@@ -953,7 +1112,7 @@ static int cmd_compile_single(void *fn, const char *in_path, const char *out_pat
         fprintf(stderr, "compilation failed for %s\n", in_path);
         return 1;
     }
-    if (write_entire_file(out_path, obj, obj_len) != 0) {
+    if (write_selfhost_object(out_path, obj, obj_len) != 0) {
         free(obj);
         return 1;
     }
@@ -1185,7 +1344,7 @@ static int cmd_compile_modules(
         }
         char opath[4608];
         snprintf(opath, sizeof(opath), "%s/%04u_%s.o", units_dir, (unsigned)i, defs[i].name);
-        if (write_entire_file(opath, res->data, res->len) != 0) {
+        if (write_selfhost_object(opath, res->data, res->len) != 0) {
             return 1;
         }
         obj_paths[i] = xstrndup(opath, strlen(opath));
@@ -1193,19 +1352,7 @@ static int cmd_compile_modules(
     }
     ctx_destroy(&ctx);
 
-    char **ld_argv = (char **)calloc(n_defs + 5, sizeof(char *));
-    ld_argv[0] = "ld";
-    ld_argv[1] = "-r";
-    ld_argv[2] = "-o";
-    ld_argv[3] = (char *)out_obj;
-    for (size_t i = 0; i < n_defs; i++) {
-        ld_argv[4 + i] = obj_paths[i];
-    }
-    ld_argv[4 + n_defs] = NULL;
-    if (run_process(ld_argv) != 0) {
-        return 1;
-    }
-    free(ld_argv);
+    if (link_selfhost_units(out_obj, obj_paths, n_defs) != 0) return 1;
 
     printf("selfhost compiled %zu module functions -> %s\n", n_defs, out_obj);
 
@@ -1284,7 +1431,7 @@ static int cmd_compile_self(
         }
         char opath[4608];
         snprintf(opath, sizeof(opath), "%s/%04u_%s.o", units_dir, (unsigned)i, defs[i].name);
-        if (write_entire_file(opath, res->data, res->len) != 0) {
+        if (write_selfhost_object(opath, res->data, res->len) != 0) {
             return 1;
         }
         obj_paths[i] = xstrndup(opath, strlen(opath));
@@ -1296,33 +1443,9 @@ static int cmd_compile_self(
     snprintf(linked_o, sizeof(linked_o), "%s/compiler.o", out_dir);
 
     /* ld -r -o <out_dir>/compiler.o <units...> */
-    char **ld_argv = (char **)calloc(n_defs + 5, sizeof(char *));
-    ld_argv[0] = "ld";
-    ld_argv[1] = "-r";
-    ld_argv[2] = "-o";
-    ld_argv[3] = linked_o;
-    for (size_t i = 0; i < n_defs; i++) {
-        ld_argv[4 + i] = obj_paths[i];
-    }
-    ld_argv[4 + n_defs] = NULL;
-    if (run_process(ld_argv) != 0) {
-        return 1;
-    }
-    free(ld_argv);
+    if (link_selfhost_units(linked_o, obj_paths, n_defs) != 0) return 1;
 
-    if (driver_obj && out_exe) {
-        char *cc_argv[8];
-        cc_argv[0] = "cc";
-        cc_argv[1] = "-Wl,--build-id=none";
-        cc_argv[2] = "-o";
-        cc_argv[3] = (char *)out_exe;
-        cc_argv[4] = (char *)driver_obj;
-        cc_argv[5] = linked_o;
-        cc_argv[6] = NULL;
-        if (run_process(cc_argv) != 0) {
-            return 1;
-        }
-    }
+    if (driver_obj && out_exe && link_selfhost_exe(driver_obj, linked_o, NULL, out_exe) != 0) return 1;
 
     printf("selfhost compiled %zu functions -> %s", n_defs, linked_o);
     if (driver_obj && out_exe) {
@@ -1349,9 +1472,10 @@ static int cmd_compile_self(
 #include "selfhost_pkg.c"
 #include "selfhost_lsp.c"
 
-int main(int argc, char **argv) {
-    if (argc < 2) {
-        fprintf(stderr,
+static int host_main(int argc, char **argv) {
+    int help = argc == 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0);
+    if (argc < 2 || help) {
+        fprintf(help ? stdout : stderr,
             "Usage:\n"
             "  %s compile-unit <in.jud> <out.o>\n"
             "  %s compile-program <in> <out.o>\n"
@@ -1376,7 +1500,7 @@ int main(int argc, char **argv) {
             argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
             argv[0], argv[0], argv[0], argv[0], argv[0],
             argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
-        return 2;
+        return help ? 0 : 2;
     }
     if (strcmp(argv[1], "pkg") == 0) {
         return cmd_pkg(argc, argv);
@@ -1481,4 +1605,33 @@ int main(int argc, char **argv) {
     fprintf(stderr, "invalid arguments\n");
     return 2;
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t **wide_argv) {
+    char **argv = calloc((size_t)argc + 1, sizeof(*argv));
+    if (!argv) return 1;
+    int rc = 1;
+    for (int i = 0; i < argc; ++i) {
+        int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_argv[i], -1,
+                                       NULL, 0, NULL, NULL);
+        if (!size || !(argv[i] = malloc((size_t)size)) ||
+            !win_path_utf8(wide_argv[i], argv[i], (size_t)size)) goto done;
+    }
+    WSADATA winsock;
+    if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
+        fprintf(stderr, "failed to initialize Winsock 2.2\n");
+        goto done;
+    }
+    rc = host_main(argc, argv);
+    WSACleanup();
+done:
+    for (int i = 0; i < argc; ++i) free(argv[i]);
+    free(argv);
+    return rc;
+}
+#else
+int main(int argc, char **argv) {
+    return host_main(argc, argv);
+}
+#endif
 #endif /* JUDECCA_RUNTIME_ONLY */

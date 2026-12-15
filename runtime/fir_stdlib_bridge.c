@@ -42,6 +42,16 @@ static int fir_stdlib_derive_table(uint64_t isa_seed, uint16_t out_ids[24]) {
 static int fir_stdlib_resolve_abs(const char *cand, char *out_path, size_t cap) {
     struct stat st;
     if (!cand || cand[0] == '\0' || stat(cand, &st) != 0) return -1;
+#ifdef _WIN32
+    wchar_t *wide = win_file_path(cand);
+    if (!wide) return -1;
+    wchar_t full[4096];
+    DWORD length = GetFullPathNameW(wide, 4096, full, NULL);
+    free(wide);
+    if (!length || length >= 4096 || !win_path_utf8(full, out_path, cap)) return -1;
+    for (char *p = out_path; *p; ++p) if (*p == '\\') *p = '/';
+    return 0;
+#else
     if (cand[0] == '/') {
         snprintf(out_path, cap, "%s", cand);
         return 0;
@@ -53,11 +63,31 @@ static int fir_stdlib_resolve_abs(const char *cand, char *out_path, size_t cap) 
     }
     snprintf(out_path, cap, "%s", cand);
     return 0;
+#endif
 }
 
 static int fir_stdlib_locate_rt_c(char *out_path, size_t cap) {
     const char *env = getenv("JUDECCA_STDLIB_RT_C");
     if (fir_stdlib_resolve_abs(env, out_path, cap) == 0) return 0;
+#ifdef _WIN32
+    wchar_t exe[4096];
+    DWORD length = GetModuleFileNameW(NULL, exe, 4096);
+    if (length && length < 4096) {
+        wchar_t *slash = wcsrchr(exe, L'\\');
+        if (slash) {
+            slash[1] = L'\0';
+            char path[4096];
+            if (win_path_utf8(exe, path, sizeof(path))) {
+                size_t base = strlen(path);
+                const char runtime[] = "runtime/fir_stdlib_rt.c";
+                if (base + sizeof(runtime) <= sizeof(path)) {
+                    memcpy(path + base, runtime, sizeof(runtime));
+                    if (fir_stdlib_resolve_abs(path, out_path, cap) == 0) return 0;
+                }
+            }
+        }
+    }
+#endif
     const char *this_file = __FILE__;
     const char *slash = strrchr(this_file, '/');
     if (slash) {
@@ -948,10 +978,15 @@ static int cmd_build_or_run(
 
     char tmp_c[4096];
     char tmp_exe[4096];
-    snprintf(tmp_c, sizeof(tmp_c), "/tmp/judecca_selfhost_build_%llu.c", (unsigned long long)getpid());
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) {
+        free(csrc.data);
+        return 1;
+    }
+    snprintf(tmp_c, sizeof(tmp_c), "%s/judecca_selfhost_build_%llu.c", temp_root, (unsigned long long)getpid());
     const char *final_out = out_path;
     if (do_run) {
-        snprintf(tmp_exe, sizeof(tmp_exe), "/tmp/judecca_selfhost_run_%llu", (unsigned long long)getpid());
+        snprintf(tmp_exe, sizeof(tmp_exe), "%s/judecca_selfhost_run_%llu" HOST_EXE_SUFFIX, temp_root, (unsigned long long)getpid());
         final_out = tmp_exe;
     }
 
@@ -971,8 +1006,15 @@ static int cmd_build_or_run(
     cc_argv[ci++] = tmp_c;
     if (with_stdlib) {
         cc_argv[ci++] = "-lm";
+#ifdef _WIN32
+        cc_argv[ci++] = "-static";
+        cc_argv[ci++] = "-lws2_32";
+        cc_argv[ci++] = "-lgdi32";
+        cc_argv[ci++] = "-lwinpthread";
+#else
         cc_argv[ci++] = "-ldl";
         cc_argv[ci++] = "-lpthread";
+#endif
     }
     cc_argv[ci] = NULL;
 

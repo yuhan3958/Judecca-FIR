@@ -999,7 +999,7 @@ static uint64_t fir_http_do_request(const char *method, uint64_t url_arg, uint64
 
     int sock = -1;
 #ifdef _WIN32
-    fir_net_init_once();
+    if (fir_stdlib_wsa_init() != 0) return 0;
 #endif
     {
         char port_str[16];

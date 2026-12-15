@@ -595,12 +595,14 @@ static void pkg_url_encode(const char *src, char *dst, size_t cap) {
     dst[j] = '\0';
 }
 
-static int pkg_send_all(int fd, const uint8_t *buf, size_t len) {
+static int pkg_send_all(HostSocket fd, const uint8_t *buf, size_t len) {
     size_t sent = 0;
     while (sent < len) {
-        ssize_t n = send(fd, buf + sent, len - sent, 0);
+        size_t remaining = len - sent;
+        int chunk = remaining > INT_MAX ? INT_MAX : (int)remaining;
+        ssize_t n = send(fd, (const char *)buf + sent, chunk, 0);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (HOST_SOCKET_INTERRUPTED) continue;
             return -1;
         }
         if (n == 0) return -1;
@@ -844,12 +846,14 @@ static int pkg_https_request_curl(
         return -1;
     }
 
-    char hdr_tmp[256];
-    char body_tmp[256];
-    char req_tmp[256];
-    snprintf(hdr_tmp, sizeof(hdr_tmp), "/tmp/judecca_curl_hdr_%llu_%lu.tmp", pid, curl_seq);
-    snprintf(body_tmp, sizeof(body_tmp), "/tmp/judecca_curl_body_%llu_%lu.tmp", pid, curl_seq);
-    snprintf(req_tmp, sizeof(req_tmp), "/tmp/judecca_curl_req_%llu_%lu.tmp", pid, curl_seq);
+    char hdr_tmp[4096];
+    char body_tmp[4096];
+    char req_tmp[4096];
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) return -1;
+    snprintf(hdr_tmp, sizeof(hdr_tmp), "%s/judecca_curl_hdr_%llu_%lu.tmp", temp_root, pid, curl_seq);
+    snprintf(body_tmp, sizeof(body_tmp), "%s/judecca_curl_body_%llu_%lu.tmp", temp_root, pid, curl_seq);
+    snprintf(req_tmp, sizeof(req_tmp), "%s/judecca_curl_req_%llu_%lu.tmp", temp_root, pid, curl_seq);
     unlink(hdr_tmp);
     unlink(body_tmp);
     unlink(req_tmp);
@@ -1033,24 +1037,20 @@ static int pkg_http_request(
         return -1;
     }
 
-    int fd = -1;
+    HostSocket fd = HOST_BAD_SOCKET;
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) continue;
-        struct timeval tv;
-        tv.tv_sec = 30;
-        tv.tv_usec = 0;
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (fd == HOST_BAD_SOCKET) continue;
+        host_socket_timeout(fd, 30);
         if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) {
             break;
         }
-        close(fd);
-        fd = -1;
+        host_socket_close(fd);
+        fd = HOST_BAD_SOCKET;
     }
     freeaddrinfo(res);
 
-    if (fd < 0) {
+    if (fd == HOST_BAD_SOCKET) {
         fprintf(stderr, "E5011: failed to connect to registry %s:%d: %s\n", host, port, strerror(errno));
         return -1;
     }
@@ -1086,13 +1086,13 @@ static int pkg_http_request(
     int send_rc = pkg_send_all(fd, (const uint8_t *)req.data, req.len);
     free(req.data);
     if (send_rc != 0) {
-        close(fd);
+        host_socket_close(fd);
         fprintf(stderr, "E5011: failed to send HTTP request to %s\n", registry_url);
         return -1;
     }
     if (body && body_len > 0) {
         if (pkg_send_all(fd, body, body_len) != 0) {
-            close(fd);
+            host_socket_close(fd);
             fprintf(stderr, "E5011: failed to send HTTP request body to %s\n", registry_url);
             return -1;
         }
@@ -1102,14 +1102,14 @@ static int pkg_http_request(
     size_t len = 0;
     uint8_t *raw = (uint8_t *)malloc(cap);
     if (!raw) {
-        close(fd);
+        host_socket_close(fd);
         return -1;
     }
     for (;;) {
         if (len + 4096 > cap) {
             if (cap > PKG_HTTP_MAX_BODY + PKG_HTTP_MAX_HEADERS) {
                 free(raw);
-                close(fd);
+                host_socket_close(fd);
                 fprintf(stderr, "E5011: HTTP response too large\n");
                 return -1;
             }
@@ -1117,23 +1117,23 @@ static int pkg_http_request(
             uint8_t *nraw = (uint8_t *)realloc(raw, cap);
             if (!nraw) {
                 free(raw);
-                close(fd);
+                host_socket_close(fd);
                 return -1;
             }
             raw = nraw;
         }
-        ssize_t n = recv(fd, raw + len, cap - len, 0);
+        ssize_t n = recv(fd, (char *)raw + len, cap - len, 0);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (HOST_SOCKET_INTERRUPTED) continue;
             free(raw);
-            close(fd);
+            host_socket_close(fd);
             fprintf(stderr, "E5011: failed to read HTTP response: %s\n", strerror(errno));
             return -1;
         }
         if (n == 0) break;
         len += (size_t)n;
     }
-    close(fd);
+    host_socket_close(fd);
 
     /* Find \r\n\r\n separator */
     size_t hdr_end = 0;
@@ -1375,7 +1375,7 @@ static void pkg_serve_send_response(
     }
 }
 
-static void pkg_serve_send_json(int client_fd, int code, const char *reason, const char *json) {
+static void pkg_serve_send_json(HostSocket client_fd, int code, const char *reason, const char *json) {
     pkg_serve_send_response(client_fd, code, reason, "application/json", NULL,
                             (const uint8_t *)json, strlen(json));
 }
@@ -1465,11 +1465,15 @@ static int pkg_users_append(const char *reg_dir, const char *handle, const char 
 
 static int pkg_generate_reg_token(char out_tok[64]) {
     uint8_t rnd[24];
+#ifdef _WIN32
+    if (!win_random(rnd, sizeof(rnd))) return -1;
+#else
     FILE *fp = fopen("/dev/urandom", "rb");
     if (!fp) return -1;
     size_t got = fread(rnd, 1, sizeof(rnd), fp);
     fclose(fp);
     if (got != sizeof(rnd)) return -1;
+#endif
 
     static const char HEX[] = "0123456789abcdef";
     memcpy(out_tok, "jreg_", 5);
@@ -1583,12 +1587,8 @@ static int pkg_resolve_caller_identity(
     return -1;
 }
 
-static void pkg_serve_handle_client(int client_fd, const char *reg_dir, const char *token, const char *a2id_url) {
-    struct timeval tv;
-    tv.tv_sec = 30;
-    tv.tv_usec = 0;
-    setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+static void pkg_serve_handle_client(HostSocket client_fd, const char *reg_dir, const char *token, const char *a2id_url) {
+    host_socket_timeout(client_fd, 30);
 
     uint8_t hdr_buf[PKG_HTTP_MAX_HEADERS + 1];
     size_t received = 0;
@@ -1596,9 +1596,9 @@ static void pkg_serve_handle_client(int client_fd, const char *reg_dir, const ch
     int found_sep = 0;
 
     while (received < PKG_HTTP_MAX_HEADERS) {
-        ssize_t n = recv(client_fd, hdr_buf + received, PKG_HTTP_MAX_HEADERS - received, 0);
+        ssize_t n = recv(client_fd, (char *)hdr_buf + received, PKG_HTTP_MAX_HEADERS - received, 0);
         if (n < 0) {
-            if (errno == EINTR) continue;
+            if (HOST_SOCKET_INTERRUPTED) continue;
             return;
         }
         if (n == 0) break;
@@ -1710,9 +1710,9 @@ static void pkg_serve_handle_client(int client_fd, const char *reg_dir, const ch
             body_len = already;
         }
         while (body_len < content_length) {
-            ssize_t n = recv(client_fd, body + body_len, content_length - body_len, 0);
+            ssize_t n = recv(client_fd, (char *)body + body_len, content_length - body_len, 0);
             if (n < 0) {
-                if (errno == EINTR) continue;
+                if (HOST_SOCKET_INTERRUPTED) continue;
                 free(body);
                 return;
             }
@@ -1953,7 +1953,12 @@ static int pkg_fetch_from_registry(const char *spec, const char *out_dir) {
     }
 
     char tmp_tar[4096];
-    snprintf(tmp_tar, sizeof(tmp_tar), "/tmp/judecca_reg_dl_%llu.tar.gz", (unsigned long long)getpid());
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) {
+        pkg_http_response_free(&resp);
+        return -1;
+    }
+    snprintf(tmp_tar, sizeof(tmp_tar), "%s/judecca_reg_dl_%llu.tar.gz", temp_root, (unsigned long long)getpid());
     if (write_entire_file(tmp_tar, resp.body, resp.body_len) != 0) {
         fprintf(stderr, "E5013: failed to write temporary archive %s\n", tmp_tar);
         pkg_http_response_free(&resp);
@@ -2171,6 +2176,15 @@ static int pkg_bundle_sources(const PkgManifest *m, const char *out_bundle_path)
 }
 
 static int pkg_exec_exit_code(const char *exe_path) {
+#ifdef _WIN32
+    char *run_argv[] = {(char *)exe_path, NULL};
+    DWORD code;
+    if (win_process_wait(exe_path, run_argv, &code) != 0) {
+        fprintf(stderr, "%s: Windows error %lu\n", exe_path, (unsigned long)GetLastError());
+        return 127;
+    }
+    return (int)code;
+#else
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
@@ -2192,6 +2206,7 @@ static int pkg_exec_exit_code(const char *exe_path) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return 1;
+#endif
 }
 
 static void pkg_derive_cwd_name(char *out, size_t cap) {
@@ -2201,6 +2216,10 @@ static void pkg_derive_cwd_name(char *out, size_t cap) {
         return;
     }
     const char *base = strrchr(cwd, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(cwd, '\\');
+    if (backslash && (!base || backslash > base)) base = backslash;
+#endif
     base = base ? base + 1 : cwd;
     size_t j = 0;
     for (size_t i = 0; base[i] != '\0' && j + 1 < cap && j < 64; i++) {
@@ -2218,17 +2237,26 @@ static void pkg_derive_cwd_name(char *out, size_t cap) {
 
 static int cmd_pkg_init(int argc, char **argv) {
     char pkg_name[128];
+    const char *project = ".";
     if (argc >= 4) {
         if (!pkg_validate_name_jud(argv[3])) {
             fprintf(stderr, "E5001: invalid package name '%s' (must be 1..64 chars of [a-z0-9_-])\n", argv[3]);
             return 1;
         }
         snprintf(pkg_name, sizeof(pkg_name), "%s", argv[3]);
+#ifdef _WIN32
+        project = pkg_name;
+#endif
     } else {
         pkg_derive_cwd_name(pkg_name, sizeof(pkg_name));
     }
 
-    if (cli_mkdir_p("src") != 0 || cli_mkdir_p(".judecca_packages") != 0) {
+    char src_dir[256], deps_dir[256], manifest[256], entry[256];
+    snprintf(src_dir, sizeof(src_dir), "%s/src", project);
+    snprintf(deps_dir, sizeof(deps_dir), "%s/.judecca_packages", project);
+    snprintf(manifest, sizeof(manifest), "%s/judecca.toml", project);
+    snprintf(entry, sizeof(entry), "%s/src/main.jds", project);
+    if (cli_mkdir_p(src_dir) != 0 || cli_mkdir_p(deps_dir) != 0) {
         fprintf(stderr, "E5004: failed to create project directories\n");
         return 1;
     }
@@ -2240,7 +2268,7 @@ static int cmd_pkg_init(int argc, char **argv) {
     snprintf(m.entry, sizeof(m.entry), "src/main.jds");
     m.dep_count = 0;
 
-    if (pkg_manifest_save("judecca.toml", &m) != 0) {
+    if (pkg_manifest_save(manifest, &m) != 0) {
         fprintf(stderr, "E5004: failed to write judecca.toml\n");
         return 1;
     }
@@ -2253,8 +2281,8 @@ static int cmd_pkg_init(int argc, char **argv) {
         "}\n";
 
     struct stat st;
-    if (stat("src/main.jds", &st) != 0) {
-        if (write_entire_file("src/main.jds", (const uint8_t *)MAIN_TEMPLATE, strlen(MAIN_TEMPLATE)) != 0) {
+    if (stat(entry, &st) != 0) {
+        if (write_entire_file(entry, (const uint8_t *)MAIN_TEMPLATE, strlen(MAIN_TEMPLATE)) != 0) {
             fprintf(stderr, "E5004: failed to write src/main.jds\n");
             return 1;
         }
@@ -2515,7 +2543,9 @@ static int pkg_do_build(
     const char *target
 ) {
     char bundle_path[4096];
-    snprintf(bundle_path, sizeof(bundle_path), "/tmp/judecca_pkg_bundle_%llu.jds",
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) return 1;
+    snprintf(bundle_path, sizeof(bundle_path), "%s/judecca_pkg_bundle_%llu.jds", temp_root,
              (unsigned long long)getpid());
     if (pkg_bundle_sources(m, bundle_path) != 0) {
         unlink(bundle_path);
@@ -2578,7 +2608,7 @@ static int cmd_pkg_build(int argc, char **argv) {
 
     char default_out[256];
     if (!out_path) {
-        snprintf(default_out, sizeof(default_out), "./%s", m.name);
+        snprintf(default_out, sizeof(default_out), "./%s" HOST_EXE_SUFFIX, m.name);
         out_path = default_out;
     }
 
@@ -2612,7 +2642,9 @@ static int cmd_pkg_run(int argc, char **argv) {
     }
 
     char tmp_exe[4096];
-    snprintf(tmp_exe, sizeof(tmp_exe), "/tmp/judecca_pkg_run_%llu", (unsigned long long)getpid());
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) return 1;
+    snprintf(tmp_exe, sizeof(tmp_exe), "%s/judecca_pkg_run_%llu" HOST_EXE_SUFFIX, temp_root, (unsigned long long)getpid());
     int brc = pkg_do_build(argv[0], &m, tmp_exe, use_fir, with_stdlib, print_result, NULL);
     if (brc != 0) {
         unlink(tmp_exe);
@@ -2674,7 +2706,9 @@ static int cmd_pkg_serve(int argc, char **argv) {
         return 1;
     }
 
+#ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
+#endif
 
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
@@ -2688,18 +2722,22 @@ static int cmd_pkg_serve(int argc, char **argv) {
         return 1;
     }
 
-    int listen_fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (listen_fd < 0) {
+    HostSocket listen_fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (listen_fd == HOST_BAD_SOCKET) {
         perror("socket");
         freeaddrinfo(res);
         return 1;
     }
     int yes = 1;
+#ifdef _WIN32
+    setsockopt(listen_fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, HOST_SOCKET_OPTION &yes, sizeof(yes));
+#else
     setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+#endif
 
     if (bind(listen_fd, res->ai_addr, res->ai_addrlen) != 0) {
         fprintf(stderr, "E5011: failed to bind %s: %s\n", bind_addr, strerror(errno));
-        close(listen_fd);
+        host_socket_close(listen_fd);
         freeaddrinfo(res);
         return 1;
     }
@@ -2707,7 +2745,7 @@ static int cmd_pkg_serve(int argc, char **argv) {
 
     if (listen(listen_fd, 64) != 0) {
         perror("listen");
-        close(listen_fd);
+        host_socket_close(listen_fd);
         return 1;
     }
 
@@ -2716,18 +2754,18 @@ static int cmd_pkg_serve(int argc, char **argv) {
 
     int handled = 0;
     while (max_requests <= 0 || handled < max_requests) {
-        int client_fd = accept(listen_fd, NULL, NULL);
-        if (client_fd < 0) {
-            if (errno == EINTR) continue;
+        HostSocket client_fd = accept(listen_fd, NULL, NULL);
+        if (client_fd == HOST_BAD_SOCKET) {
+            if (HOST_SOCKET_INTERRUPTED) continue;
             perror("accept");
             break;
         }
         pkg_serve_handle_client(client_fd, reg_dir, token, a2id_url);
-        close(client_fd);
+        host_socket_close(client_fd);
         handled++;
     }
 
-    close(listen_fd);
+    host_socket_close(listen_fd);
     return 0;
 }
 
@@ -2779,7 +2817,9 @@ static int cmd_pkg_publish(int argc, char **argv) {
     }
 
     char tmp_tar[4096];
-    snprintf(tmp_tar, sizeof(tmp_tar), "/tmp/judecca_pub_%llu.tar.gz", (unsigned long long)getpid());
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) return 1;
+    snprintf(tmp_tar, sizeof(tmp_tar), "%s/judecca_pub_%llu.tar.gz", temp_root, (unsigned long long)getpid());
     unlink(tmp_tar);
 
     char *tar_argv[6];

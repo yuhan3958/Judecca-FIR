@@ -25,7 +25,18 @@ static int cli_mkdir_p(const char *path) {
     size_t len = strlen(path);
     if (len == 0 || len >= sizeof(tmp)) return -1;
     memcpy(tmp, path, len + 1);
-    for (char *p = tmp + 1; *p; p++) {
+    char *start = tmp + 1;
+#ifdef _WIN32
+    for (char *p = tmp; *p; ++p) if (*p == '\\') *p = '/';
+    if (len >= 3 && tmp[1] == ':' && tmp[2] == '/') start = tmp + 3;
+    if (tmp[0] == '/' && tmp[1] == '/') {
+        char *server = strchr(tmp + 2, '/');
+        char *share = server ? strchr(server + 1, '/') : NULL;
+        if (!share) return 0;
+        start = share + 1;
+    }
+#endif
+    for (char *p = start; *p; p++) {
         if (*p == '/') {
             *p = '\0';
             if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
@@ -38,6 +49,11 @@ static int cli_mkdir_p(const char *path) {
 
 static int cli_ensure_parent_dir(const char *file_path) {
     const char *slash = strrchr(file_path, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(file_path, '\\');
+    if (backslash && (!slash || backslash > slash)) slash = backslash;
+    if (slash && slash == file_path + 2 && file_path[1] == ':') return 0;
+#endif
     if (!slash || slash == file_path) return 0;
     size_t n = (size_t)(slash - file_path);
     if (n >= 4096) return -1;
@@ -464,8 +480,10 @@ static int cmd_selfc_build_standalone(int argc, char **argv) {
     int owned_temp = 0;
     const char *work = work_dir_arg;
     if (!work) {
+        const char *temp = HOST_TEMP_ROOT();
+        if (!temp) return 1;
         snprintf(temp_work, sizeof(temp_work),
-                 "/tmp/judecca_selfhost_rebuild_%ld", (long)getpid());
+                 "%s/judecca_selfhost_rebuild_%ld", temp, (long)getpid());
         cli_rm_rf(temp_work);
         work = temp_work;
         owned_temp = 1;
@@ -489,10 +507,10 @@ static int cmd_selfc_build_standalone(int argc, char **argv) {
     snprintf(driver_o, sizeof(driver_o), "%s/driver.o", work);
     snprintf(b1_dir, sizeof(b1_dir), "%s/b1", work);
     snprintf(b1_o, sizeof(b1_o), "%s/b1/compiler.o", work);
-    snprintf(b1_exe, sizeof(b1_exe), "%s/B1", work);
+    snprintf(b1_exe, sizeof(b1_exe), "%s/B1" HOST_EXE_SUFFIX, work);
     snprintf(b2_dir, sizeof(b2_dir), "%s/b2", work);
     snprintf(b2_o, sizeof(b2_o), "%s/b2/compiler.o", work);
-    snprintf(b2_exe, sizeof(b2_exe), "%s/B2", work);
+    snprintf(b2_exe, sizeof(b2_exe), "%s/B2" HOST_EXE_SUFFIX, work);
     snprintf(ext_dir, sizeof(ext_dir), "%s/ext", work);
     snprintf(ext_o, sizeof(ext_o), "%s/ext.o", work);
 
@@ -590,20 +608,9 @@ static int cmd_selfc_build_standalone(int argc, char **argv) {
         if (owned_temp) cli_rm_rf(work);
         return 1;
     }
-    {
-        char *link_argv[8];
-        link_argv[0] = "cc";
-        link_argv[1] = "-Wl,--build-id=none";
-        link_argv[2] = "-o";
-        link_argv[3] = (char *)out_bin;
-        link_argv[4] = driver_o;
-        link_argv[5] = b2_o;
-        link_argv[6] = ext_o;
-        link_argv[7] = NULL;
-        if (run_process(link_argv) != 0) {
-            if (owned_temp) cli_rm_rf(work);
-            return 1;
-        }
+    if (link_selfhost_exe(driver_o, b2_o, ext_o, out_bin) != 0) {
+        if (owned_temp) cli_rm_rf(work);
+        return 1;
     }
 
     struct stat out_st;

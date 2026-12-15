@@ -8,13 +8,39 @@
  * (compiler-self/fir_shield_self.jud and compiler-self/fir_pe_self.jud).
  */
 
-#include <arpa/inet.h>
 #include <fcntl.h>
+#ifndef _WIN32
+#include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#endif
 #include <time.h>
+
+#ifdef _WIN32
+typedef SOCKET HostSocket;
+#define HOST_BAD_SOCKET INVALID_SOCKET
+#define host_socket_close closesocket
+#define HOST_SOCKET_OPTION (const char *)
+#define HOST_SOCKET_INTERRUPTED (WSAGetLastError() == WSAEINTR)
+#else
+typedef int HostSocket;
+#define HOST_BAD_SOCKET (-1)
+#define host_socket_close close
+#define HOST_SOCKET_OPTION
+#define HOST_SOCKET_INTERRUPTED (errno == EINTR)
+#endif
+
+static void host_socket_timeout(HostSocket socket_fd, unsigned seconds) {
+#ifdef _WIN32
+    DWORD timeout = seconds * 1000;
+#else
+    struct timeval timeout = {seconds, 0};
+#endif
+    setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO, HOST_SOCKET_OPTION &timeout, sizeof(timeout));
+    setsockopt(socket_fd, SOL_SOCKET, SO_SNDTIMEO, HOST_SOCKET_OPTION &timeout, sizeof(timeout));
+}
 
 /* Pure JUDECCA entrypoints linked from compiler.o and ext.o. */
 extern void judecca_fn_compile_program_native(void) __attribute__((weak));
@@ -34,6 +60,9 @@ static JudeccaRet firl_call_judecca_3(
     uint64_t arg1,
     uint64_t arg2
 ) {
+#ifdef _WIN32
+    return call_judecca_4(fn, ctx, arg0, arg1, arg2, 0);
+#else
     JudeccaRet ret;
     register uint64_t r_fn __asm__("r10") = (uint64_t)(uintptr_t)fn;
     register uint64_t r_ctx __asm__("r11") = (uint64_t)(uintptr_t)ctx;
@@ -47,6 +76,7 @@ static JudeccaRet firl_call_judecca_3(
     );
     ret.rdx = rdx_io;
     return ret;
+#endif
 }
 
 static uint64_t firl_rd64_le(const uint8_t *p) {
@@ -75,6 +105,12 @@ static void firl_wr64_le(uint8_t *p, uint64_t v) {
 }
 
 static void firl_fill_random(uint8_t *buf, size_t n) {
+#ifdef _WIN32
+    if (!win_random(buf, n)) {
+        fprintf(stderr, "Windows system random generator failed\n");
+        exit(1);
+    }
+#else
     int fd = open("/dev/urandom", O_RDONLY);
     size_t got = 0;
     if (fd >= 0) {
@@ -95,6 +131,7 @@ static void firl_fill_random(uint8_t *buf, size_t n) {
             buf[got++] = (uint8_t)(v >> 24);
         }
     }
+#endif
 }
 
 static uint64_t firl_rand_u64(void) {
@@ -367,13 +404,17 @@ static int cmd_firl_serve(int argc, char **argv) {
         return 2;
     }
 
-    int srv = socket(AF_INET, SOCK_STREAM, 0);
-    if (srv < 0) {
+    HostSocket srv = socket(AF_INET, SOCK_STREAM, 0);
+    if (srv == HOST_BAD_SOCKET) {
         perror("socket");
         return 1;
     }
     int one = 1;
+#ifdef _WIN32
+    setsockopt(srv, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, HOST_SOCKET_OPTION &one, sizeof(one));
+#else
     setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+#endif
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -383,18 +424,18 @@ static int cmd_firl_serve(int argc, char **argv) {
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     } else if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
         fprintf(stderr, "invalid IPv4 bind host: %s\n", host);
-        close(srv);
+        host_socket_close(srv);
         return 2;
     }
 
     if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         perror("bind");
-        close(srv);
+        host_socket_close(srv);
         return 1;
     }
     if (listen(srv, 16) != 0) {
         perror("listen");
-        close(srv);
+        host_socket_close(srv);
         return 1;
     }
 
@@ -409,16 +450,12 @@ static int cmd_firl_serve(int argc, char **argv) {
 
     long served = 0;
     for (;;) {
-        int cli = accept(srv, NULL, NULL);
-        if (cli < 0) {
-            if (errno == EINTR) continue;
+        HostSocket cli = accept(srv, NULL, NULL);
+        if (cli == HOST_BAD_SOCKET) {
+            if (HOST_SOCKET_INTERRUPTED) continue;
             break;
         }
-        struct timeval tv;
-        tv.tv_sec = 2;
-        tv.tv_usec = 0;
-        setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(cli, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        host_socket_timeout(cli, 2);
 
         char req[64];
         ssize_t nread = recv(cli, req, sizeof(req) - 1, 0);
@@ -434,14 +471,14 @@ static int cmd_firl_serve(int argc, char **argv) {
                 sent += (size_t)w;
             }
         }
-        close(cli);
+        host_socket_close(cli);
         served++;
         if (max_requests > 0 && served >= max_requests) {
             break;
         }
     }
 
-    close(srv);
+    host_socket_close(srv);
     return 0;
 }
 
@@ -690,7 +727,11 @@ static int firl_write_linux_runner_c(
 static int cmd_build_fir(int argc, char **argv) {
     const char *in_path = NULL;
     const char *out_path = NULL;
+#ifdef _WIN32
+    const char *target = "windows-x86_64";
+#else
     const char *target = "linux-x86_64";
+#endif
     const char *lease_spec = NULL;
     const char *key_hex = NULL;
     const char *web_out_dir = NULL;
@@ -995,8 +1036,13 @@ static int cmd_build_fir(int argc, char **argv) {
     }
 
     /* Linux ELF64 shielded executable */
-    char tmp_c[256];
-    snprintf(tmp_c, sizeof(tmp_c), "/tmp/judecca_fir_runner_%ld_%lu.c",
+    char tmp_c[4096];
+    const char *temp_root = HOST_TEMP_ROOT();
+    if (!temp_root) {
+        free(fir2_blob);
+        return 1;
+    }
+    snprintf(tmp_c, sizeof(tmp_c), "%s/judecca_fir_runner_%ld_%lu.c", temp_root,
              (long)getpid(), (unsigned long)(firl_rand_u64() & 0xffffffffULL));
     if (firl_write_linux_runner_c(
             tmp_c,

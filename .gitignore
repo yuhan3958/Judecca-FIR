@@ -1,6 +1,7 @@
 /target/
 /benchmarks/rust_baseline/target/
 /out/
+/dist/
 /tmp/
 /ci/__pycache__/
 *.pyc
