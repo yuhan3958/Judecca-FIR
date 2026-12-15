@@ -886,7 +886,7 @@ static int pkg_https_request_curl(
         }
     }
 
-    char data_arg[300];
+    char data_arg[sizeof(req_tmp) + 1];
     char *argv[64];
     int argc = 0;
     argv[argc++] = "curl";
@@ -2633,7 +2633,13 @@ static int cmd_pkg_run(int argc, char **argv) {
             return 2;
         }
     }
-    if (use_fir < 0) use_fir = 1;
+    if (use_fir < 0) {
+#ifdef _WIN32
+        use_fir = 0;
+#else
+        use_fir = 1;
+#endif
+    }
 
     PkgManifest m;
     if (pkg_manifest_load("judecca.toml", &m) != 0) {

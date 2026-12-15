@@ -1372,7 +1372,8 @@ static int cmd_compile_self(
     const char *self_dir,
     const char *out_dir,
     const char *driver_obj,
-    const char *out_exe
+    const char *out_exe,
+    const char *extensions
 ) {
     static const char *MODULES[9] = {
         "lexer", "parser", "ir", "optimizer", "dynamic",
@@ -1445,7 +1446,8 @@ static int cmd_compile_self(
     /* ld -r -o <out_dir>/compiler.o <units...> */
     if (link_selfhost_units(linked_o, obj_paths, n_defs) != 0) return 1;
 
-    if (driver_obj && out_exe && link_selfhost_exe(driver_obj, linked_o, NULL, out_exe) != 0) return 1;
+    if (driver_obj && out_exe && link_selfhost_exe(driver_obj, linked_o, extensions, out_exe) != 0)
+        return 1;
 
     printf("selfhost compiled %zu functions -> %s", n_defs, linked_o);
     if (driver_obj && out_exe) {
@@ -1552,15 +1554,17 @@ static int host_main(int argc, char **argv) {
     if (strcmp(argv[1], "compile-self") == 0 && argc >= 4) {
         const char *driver_obj = NULL;
         const char *out_exe = NULL;
+        const char *extensions = NULL;
         for (int i = 4; i + 1 < argc; i += 2) {
             if (strcmp(argv[i], "--driver-obj") == 0) driver_obj = argv[i + 1];
             else if (strcmp(argv[i], "--out-exe") == 0) out_exe = argv[i + 1];
+            else if (strcmp(argv[i], "--extensions-obj") == 0) extensions = argv[i + 1];
             else {
                 fprintf(stderr, "unknown option: %s\n", argv[i]);
                 return 2;
             }
         }
-        return cmd_compile_self(argv[2], argv[3], driver_obj, out_exe);
+        return cmd_compile_self(argv[2], argv[3], driver_obj, out_exe, extensions);
     }
     if (strcmp(argv[1], "stdlib-table") == 0 && argc == 3) {
         return cmd_stdlib_table(argv[2]);

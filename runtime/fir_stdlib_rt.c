@@ -689,6 +689,7 @@ static int64_t fir_vm_gui_canvas = 0;
 static int32_t fir_vm_gui_w = 0;
 static int32_t fir_vm_gui_h = 0;
 static int fir_vm_gui_quit = 0;
+static uint64_t fir_vm_gui_frames_left;
 
 #ifndef _WIN32
 static void *fir_sdl_lib = NULL;
@@ -826,6 +827,16 @@ static uint64_t fir_vm_gui_open(int32_t w, int32_t h) {
         fir_vm_gui_canvas = 0;
     }
     fir_vm_gui_quit = 0;
+    fir_vm_gui_frames_left = 0;
+    if (fir_gui_is_headless()) {
+        const char *limit = getenv("JUDECCA_GUI_MAX_FRAMES");
+        if (limit && limit[0] >= '0' && limit[0] <= '9') {
+            char *end;
+            errno = 0;
+            uint64_t frames = strtoull(limit, &end, 10);
+            if (!errno && !*end) fir_vm_gui_frames_left = frames;
+        }
+    }
     fir_vm_gui_w = w;
     fir_vm_gui_h = h;
     int64_t cid = (int64_t)fir_hostcall(
@@ -886,6 +897,7 @@ static uint64_t fir_vm_gui_open(int32_t w, int32_t h) {
 
 static uint64_t fir_vm_gui_present(void) {
     if (fir_vm_gui_canvas <= 0) return 1;
+    if (fir_vm_gui_frames_left && --fir_vm_gui_frames_left == 0) fir_vm_gui_quit = 1;
     const char *ppm = fir_vm_headless_ppm_path();
     if (ppm) {
         (void)fir_hostcall(

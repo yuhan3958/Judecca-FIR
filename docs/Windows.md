@@ -7,6 +7,9 @@ compiler can also read the GCC and linker paths from `JUDECCA_CC` and
 `JUDECCA_LD`. Keep the packaged `runtime` directory next to the executable
 for `--with-stdlib` builds.
 
+Windows package builds and runs use the native C build path. FIR2 execution
+and FIRL leases on generated Windows executables are currently unavailable.
+
 ## Run from the CI artifact
 
 Compare the archive hash with the published checksum, then extract the archive

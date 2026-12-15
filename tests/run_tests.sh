@@ -54,7 +54,7 @@ grep -q "13" "$WORK/unsealed_b.jud"
 
 echo "[4/13] Pure JUDECCA Galaga (--with-stdlib, 0 lines of C)"
 "$JUDECCA" build "$ROOT/examples/galaga.jds" --with-stdlib --function main -o "$WORK/galaga"
-set +e; JUDECCA_GUI_HEADLESS=1 JUDECCA_GUI_MAX_FRAMES=10 "$WORK/galaga"; RC_G=$?; set -e; test "$RC_G" -eq 0 -o "$RC_G" -eq 200
+set +e; FIR_GUI_HEADLESS=1 JUDECCA_GUI_MAX_FRAMES=10 "$WORK/galaga"; RC_G=$?; set -e; test "$RC_G" -eq 0 -o "$RC_G" -eq 200
 echo "  galaga ELF64 OK ($(ls -lh "$WORK/galaga" | awk '{print $5}'))"
 
 echo "[5/13] FIR2 Shield Linux ELF64"

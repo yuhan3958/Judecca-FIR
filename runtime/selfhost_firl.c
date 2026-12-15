@@ -801,6 +801,19 @@ static int cmd_build_fir(int argc, char **argv) {
         return 2;
     }
 
+#ifdef _WIN32
+    if (target_kind == TARGET_WINDOWS_X86_64) {
+        if (fir_mode || lease_spec || key_hex) {
+            fprintf(stderr, "FIR2 execution is unavailable for the Windows x86-64 target\n");
+            return 2;
+        }
+        return cmd_build_or_run(0, in_path, out_path, 0, NULL, 0, 0, 0);
+    }
+    if (target_kind == TARGET_LINUX_X86_64) {
+        fprintf(stderr, "Linux x86-64 output requires the Linux host\n");
+        return 2;
+    }
+#endif
     if (!fir_mode && target_kind == TARGET_LINUX_X86_64) {
         return cmd_compile_single((void *)judecca_fn_compile_program_symbol_object, in_path, out_path, 1);
     }

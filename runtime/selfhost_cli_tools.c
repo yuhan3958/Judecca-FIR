@@ -443,6 +443,24 @@ static int cli_files_identical(const char *path_a, const char *path_b, size_t *o
     return eq;
 }
 
+static int cli_compile_extensions(const char *compiler, const char *self_dir,
+                                  char *ext_dir, char *ext_o) {
+    static const char *modules[] = {
+        "fir_surface_5tier", "fir_forge_self", "fir_shield_self", "fir_stdlib_self",
+        "fir_pe_self", "fir_cli_tools_self", "fir_pkg_self", "fir_sync_self",
+        "fir_json_http_self", "fir_arm64_self"
+    };
+    enum { count = sizeof(modules) / sizeof(modules[0]) };
+    char paths[count][4200];
+    char *argv[count + 5] = {(char *)compiler, "compile-modules", ext_dir, ext_o};
+    for (int i = 0; i < count; ++i) {
+        snprintf(paths[i], sizeof(paths[i]), "%s/%s.jud", self_dir, modules[i]);
+        argv[4 + i] = paths[i];
+    }
+    if (!compiler) return cmd_compile_modules(ext_dir, ext_o, count, argv + 4);
+    return run_process(argv);
+}
+
 static int cmd_selfc_build_standalone(int argc, char **argv) {
     if (argc < 1) {
         fprintf(stderr,
@@ -532,15 +550,26 @@ static int cmd_selfc_build_standalone(int argc, char **argv) {
         }
     }
 
+    const char *bootstrap_extensions = NULL;
+#ifdef _WIN32
+    /* PE linkers may emit strong references through GCC refptrs even for
+     * weak ELF-style declarations. Use real extensions in both stages. */
+    if (cli_compile_extensions(NULL, self_dir, ext_dir, ext_o) != 0) {
+        if (owned_temp) cli_rm_rf(work);
+        return 1;
+    }
+    bootstrap_extensions = ext_o;
+#endif
+
     /* 2. Self-compile core 9 modules into B1.o and link B1 (0% Rust) */
-    if (cmd_compile_self(self_dir, b1_dir, driver_o, b1_exe) != 0) {
+    if (cmd_compile_self(self_dir, b1_dir, driver_o, b1_exe, bootstrap_extensions) != 0) {
         if (owned_temp) cli_rm_rf(work);
         return 1;
     }
 
     /* 3. Run B1 to compile B2.o and link B2 */
     {
-        char *b1_argv[9];
+        char *b1_argv[11];
         b1_argv[0] = b1_exe;
         b1_argv[1] = "compile-self";
         b1_argv[2] = (char *)self_dir;
@@ -549,7 +578,12 @@ static int cmd_selfc_build_standalone(int argc, char **argv) {
         b1_argv[5] = driver_o;
         b1_argv[6] = "--out-exe";
         b1_argv[7] = b2_exe;
-        b1_argv[8] = NULL;
+        size_t n = 8;
+        if (bootstrap_extensions) {
+            b1_argv[n++] = "--extensions-obj";
+            b1_argv[n++] = (char *)bootstrap_extensions;
+        }
+        b1_argv[n] = NULL;
         if (run_process(b1_argv) != 0) {
             if (owned_temp) cli_rm_rf(work);
             return 1;
@@ -570,36 +604,10 @@ static int cmd_selfc_build_standalone(int argc, char **argv) {
         return 1;
     }
 
-    /* 5. Run B2 compile-modules on extension modules -> ext.o */
-    {
-        static const char *EXT_MODS[] = {
-            "fir_surface_5tier",
-            "fir_forge_self",
-            "fir_shield_self",
-            "fir_stdlib_self",
-            "fir_pe_self",
-            "fir_cli_tools_self",
-            "fir_pkg_self",
-            "fir_sync_self",
-            "fir_json_http_self",
-            "fir_arm64_self"
-        };
-        enum { N_EXT_MODS = (int)(sizeof(EXT_MODS) / sizeof(EXT_MODS[0])) };
-        char mod_paths[N_EXT_MODS][4200];
-        char *mod_argv[4 + N_EXT_MODS + 1];
-        mod_argv[0] = b2_exe;
-        mod_argv[1] = "compile-modules";
-        mod_argv[2] = ext_dir;
-        mod_argv[3] = ext_o;
-        for (int i = 0; i < N_EXT_MODS; i++) {
-            snprintf(mod_paths[i], sizeof(mod_paths[i]), "%s/%s.jud", self_dir, EXT_MODS[i]);
-            mod_argv[4 + i] = mod_paths[i];
-        }
-        mod_argv[4 + N_EXT_MODS] = NULL;
-        if (run_process(mod_argv) != 0) {
-            if (owned_temp) cli_rm_rf(work);
-            return 1;
-        }
+    /* Run B2 to produce the extensions shipped with the compiler. */
+    if (cli_compile_extensions(b2_exe, self_dir, ext_dir, ext_o) != 0) {
+        if (owned_temp) cli_rm_rf(work);
+        return 1;
     }
 
     /* 6. Link final standalone judecca-selfhost binary */

@@ -3,6 +3,7 @@
 *.jds linguist-detectable=true
 *.jai linguist-detectable=true
 *.j9  linguist-detectable=true
+*.sh text eol=lf
 
 # Exclude helper benchmarks/tools from language bar skew
 benchmarks/** linguist-vendored

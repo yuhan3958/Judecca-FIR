@@ -3,7 +3,8 @@ param([Parameter(Mandatory)] [string] $Compiler)
 $ErrorActionPreference = 'Stop'
 $compilerExe = (Resolve-Path -LiteralPath $Compiler).Path
 $root = Split-Path -Parent $PSScriptRoot
-$work = Join-Path (Join-Path $root 'out') ('Windows host ' + [char]0xD55C + [char]0xAE00)
+$workName = 'Windows host ' + [char]0xD55C + [char]0xAE00 + ' ' + [Guid]::NewGuid().ToString('N')
+$work = Join-Path (Join-Path $root 'out') $workName
 New-Item -ItemType Directory -Force $work | Out-Null
 
 function Invoke-Checked([string] $Program, [string[]] $Arguments, [int] $Expected = 0) {
