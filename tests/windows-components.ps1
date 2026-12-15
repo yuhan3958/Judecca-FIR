@@ -19,4 +19,6 @@ Invoke-Checked gcc @('-std=c11', '-municode', 'tests/windows_process_runner.c', 
 Invoke-Checked "$work/process.exe"
 Invoke-Checked gcc @('-std=c11', 'tests/lsp_runner.c', '-o', "$work/lsp.exe")
 Invoke-Checked node @('tests/lsp_protocol.cjs', "$work/lsp.exe")
-Invoke-Checked gcc @('-std=c11', '-O2', '-c', 'runtime/fir_stdlib_rt.c', '-o', "$work/stdlib.obj")
+Invoke-Checked gcc @('-std=c11', '-O2', '-static', 'tests/windows_stdlib_runner.c',
+    '-lws2_32', '-lgdi32', '-lwinpthread', '-o', "$work/stdlib.exe")
+Invoke-Checked "$work/stdlib.exe"

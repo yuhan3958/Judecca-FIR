@@ -138,10 +138,27 @@ static uint64_t fir_impl_f64_unmask(uint64_t masked_bits, uint64_t k0, uint64_t 
 }
 
 /* --- Cross-platform lightweight filesystem --- */
+#ifdef _WIN32
+static wchar_t *fir_win_path(const char *path) {
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (!length) return NULL;
+    wchar_t *wide = malloc((size_t)length * sizeof(*wide));
+    if (!wide) return NULL;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length)) {
+        free(wide);
+        return NULL;
+    }
+    return wide;
+}
+#endif
+
 static int64_t fir_impl_fs_read(const char *path, void *buf, size_t max_len) {
     if (!path || (!buf && max_len > 0)) return -1;
 #ifdef _WIN32
-    int fd = _open(path, _O_RDONLY | _O_BINARY);
+    wchar_t *wide = fir_win_path(path);
+    if (!wide) return -1;
+    int fd = _wopen(wide, _O_RDONLY | _O_BINARY);
+    free(wide);
     if (fd < 0) return -1;
     size_t total = 0;
     uint8_t *dst = (uint8_t *)buf;
@@ -178,7 +195,10 @@ static int64_t fir_impl_fs_read(const char *path, void *buf, size_t max_len) {
 static int64_t fir_impl_fs_write(const char *path, const void *buf, size_t len) {
     if (!path || (!buf && len > 0)) return -1;
 #ifdef _WIN32
-    int fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+    wchar_t *wide = fir_win_path(path);
+    if (!wide) return -1;
+    int fd = _wopen(wide, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+    free(wide);
     if (fd < 0) return -1;
     size_t total = 0;
     const uint8_t *src = (const uint8_t *)buf;
@@ -213,8 +233,11 @@ static int64_t fir_impl_fs_write(const char *path, const void *buf, size_t len) 
 static int64_t fir_impl_fs_exists(const char *path) {
     if (!path) return 0;
 #ifdef _WIN32
-    struct _stat st;
-    return (_stat(path, &st) == 0) ? 1 : 0;
+    wchar_t *wide = fir_win_path(path);
+    if (!wide) return 0;
+    DWORD status = GetFileAttributesW(wide);
+    free(wide);
+    return status != INVALID_FILE_ATTRIBUTES;
 #else
     struct stat st;
     return (stat(path, &st) == 0) ? 1 : 0;
@@ -224,8 +247,12 @@ static int64_t fir_impl_fs_exists(const char *path) {
 static int64_t fir_impl_fs_size(const char *path) {
     if (!path) return -1;
 #ifdef _WIN32
-    struct _stat st;
-    if (_stat(path, &st) != 0) return -1;
+    wchar_t *wide = fir_win_path(path);
+    if (!wide) return -1;
+    struct _stat64 st;
+    int status = _wstat64(wide, &st);
+    free(wide);
+    if (status != 0) return -1;
     return (int64_t)st.st_size;
 #else
     struct stat st;
@@ -237,7 +264,11 @@ static int64_t fir_impl_fs_size(const char *path) {
 static int64_t fir_impl_fs_delete(const char *path) {
     if (!path) return -1;
 #ifdef _WIN32
-    return (_unlink(path) == 0) ? 0 : -1;
+    wchar_t *wide = fir_win_path(path);
+    if (!wide) return -1;
+    int status = _wunlink(wide);
+    free(wide);
+    return status;
 #else
     return (unlink(path) == 0) ? 0 : -1;
 #endif
@@ -245,14 +276,17 @@ static int64_t fir_impl_fs_delete(const char *path) {
 
 /* --- Cross-platform lightweight TCP sockets --- */
 #ifdef _WIN32
-static int fir_stdlib_wsa_ready = 0;
+static BOOL CALLBACK fir_stdlib_wsa_start(PINIT_ONCE once, PVOID parameter, PVOID *context) {
+    (void)once;
+    (void)parameter;
+    (void)context;
+    WSADATA wsa;
+    return WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
+}
+
 static int fir_stdlib_wsa_init(void) {
-    if (!fir_stdlib_wsa_ready) {
-        WSADATA wsa;
-        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return -1;
-        fir_stdlib_wsa_ready = 1;
-    }
-    return 0;
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    return InitOnceExecuteOnce(&once, fir_stdlib_wsa_start, NULL, NULL) ? 0 : -1;
 }
 #endif
 
@@ -262,7 +296,7 @@ static int64_t fir_impl_net_listen(const char *bind_ip, uint16_t port, int backl
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return -1;
     int opt = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&opt, sizeof(opt));
 #else
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
