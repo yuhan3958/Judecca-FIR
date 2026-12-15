@@ -87,3 +87,6 @@ fn main() -> word {
 } finally {
     Pop-Location
 }
+
+Write-Output 'Windows host, stdlib, package manager and LSP tests passed.'
+exit 0
